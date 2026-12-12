@@ -59,7 +59,7 @@ class DailyLogFileHandler(logging.FileHandler):
         stem_prefix = f"{self.prefix}_"
         if not path.name.startswith(stem_prefix) or path.suffix != ".log":
             return None
-        date_text = path.stem[len(stem_prefix):]
+        date_text = path.stem[len(stem_prefix) :]
         try:
             return datetime.strptime(date_text, "%Y-%m-%d").date()
         except ValueError:

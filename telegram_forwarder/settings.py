@@ -24,7 +24,8 @@ API_HASH = os.environ.get("TG_API_HASH", "")
 def _require_credentials() -> int:
     """Validates that all Telegram credentials are present and returns API_ID as int."""
     missing = [
-        name for name, value in (
+        name
+        for name, value in (
             ("TG_ACCOUNT", ACCOUNT),
             ("TG_PHONE_NR", PHONE_NR),
             ("TG_API_ID", API_ID_RAW),
@@ -34,7 +35,8 @@ def _require_credentials() -> int:
     ]
     if missing:
         raise RuntimeError(
-            "Missing environment variables: " + ", ".join(missing)
+            "Missing environment variables: "
+            + ", ".join(missing)
             + ". Set them in .env or export them before starting."
         )
     try:

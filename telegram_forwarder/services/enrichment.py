@@ -39,14 +39,18 @@ async def enrich_listener_chat_names(client: Client, store: BotConfigStore) -> N
                 if topic_name is None:
                     logging.warning(
                         "Topic %s of target chat %s (listener %s) does not exist; forwards to it will fail.",
-                        target_chat.topic_id, target_chat.chat_id, rule.source_chat_id,
+                        target_chat.topic_id,
+                        target_chat.chat_id,
+                        rule.source_chat_id,
                     )
                     continue
                 target_topic_names[target_chat.chat_id] = topic_name
             except Exception:
                 logging.debug(
                     "Topic name for %s in target chat %s could not be resolved.",
-                    target_chat.topic_id, target_chat.chat_id, exc_info=True,
+                    target_chat.topic_id,
+                    target_chat.chat_id,
+                    exc_info=True,
                 )
 
         if source_chat_name or target_chat_names or target_topic_names:

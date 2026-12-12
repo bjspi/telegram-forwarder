@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 import json
+import math
 import time
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Any
+from zoneinfo import ZoneInfo
 from ..settings import (
     CONFIG_RELOAD_INTERVAL_SECONDS,
     DEFAULT_CONFIG,
@@ -16,7 +19,7 @@ from ..settings import (
     DELETE_DELAY_SECONDS,
     TIMEZONE,
 )
-from .models import GENERAL_TOPIC_ID, NO_TOPIC_ID, ChatRef, KeepAliveRule, ListenerRule
+from .models import GENERAL_TOPIC_ID, NO_TOPIC_ID, ChatRef, KeepAliveRule, ListenerRule, parse_hms
 from .rules import normalize_view_once
 
 
@@ -81,6 +84,11 @@ class BotConfigStore:
         self._settings = dict(DEFAULT_CONFIG["settings"])
         self._settings.update(payload.get("settings", {}))
         self._settings.pop("default_exclusion_patterns", None)
+        # Fail inside the reload rollback boundary, before replacing scheduled jobs.
+        ZoneInfo(self.timezone)
+        if self.reload_interval_seconds <= 0:
+            raise ValueError("config_reload_interval_seconds must be positive.")
+        parse_hms(self.default_keepalive_time)
 
         listeners = payload.get("listeners", [])
         migration_needed = False
@@ -127,9 +135,7 @@ class BotConfigStore:
             if "exclusions" in item:
                 original_exclusions = list(item.get("exclusions", []))
                 filtered_exclusions = [
-                    str(pattern)
-                    for pattern in original_exclusions
-                    if str(pattern) not in DEFAULT_EXCLUSION_PATTERNS
+                    str(pattern) for pattern in original_exclusions if str(pattern) not in DEFAULT_EXCLUSION_PATTERNS
                 ]
                 if not filtered_exclusions:
                     item.pop("exclusions", None)
@@ -143,7 +149,11 @@ class BotConfigStore:
                 source_chat_id=int(item["source_chat_id"]),
                 source_chat_name=str(item.get("source_chat_name", "")),
                 target_chats=self._normalize_target_chats(item),
-                exclusions=[str(pattern) for pattern in item.get("exclusions", []) if str(pattern) not in DEFAULT_EXCLUSION_PATTERNS],
+                exclusions=[
+                    str(pattern)
+                    for pattern in item.get("exclusions", [])
+                    if str(pattern) not in DEFAULT_EXCLUSION_PATTERNS
+                ],
                 name_prefix=bool(item.get("name_prefix", False)),
                 copy_incoming=bool(item.get("copy_incoming", True)),
                 copy_outgoing=bool(item.get("copy_outgoing", True)),
@@ -159,6 +169,7 @@ class BotConfigStore:
         keepalives = payload.get("keepalives", [])
         keepalive_migration_needed = False
         for item in keepalives:
+            parse_hms(str(item["time_of_day"]))
             if "chat_name" not in item:
                 item["chat_name"] = ""
                 keepalive_migration_needed = True
@@ -214,7 +225,11 @@ class BotConfigStore:
             "listeners": [asdict(rule) for rule in self._listeners.values()],
             "keepalives": [asdict(rule) for rule in self._keepalives.values()],
         }
-        self.path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        # A failed write must leave the previous complete configuration readable.
+        with NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.path.parent, delete_on_close=False) as temporary:
+            json.dump(payload, temporary, indent=2)
+            temporary.close()
+            Path(temporary.name).replace(self.path)
         self._mtime_ns = self.path.stat().st_mtime_ns
 
     def get_listener(self, source_chat_id: int) -> ListenerRule | None:
@@ -329,7 +344,9 @@ class BotConfigStore:
         self.save()
         return rule
 
-    def set_listener_direction(self, source_chat_id: int, copy_incoming: bool, copy_outgoing: bool) -> ListenerRule | None:
+    def set_listener_direction(
+        self, source_chat_id: int, copy_incoming: bool, copy_outgoing: bool
+    ) -> ListenerRule | None:
         """Sets the copy direction flags for one listener and persists."""
         rule = self._listeners.get(source_chat_id)
         if rule is None:
@@ -339,7 +356,9 @@ class BotConfigStore:
         self.save()
         return rule
 
-    def remove_listener_targets(self, source_chat_id: int, target_chat_ids: list[int]) -> tuple[ListenerRule | None, list[ChatRef]]:
+    def remove_listener_targets(
+        self, source_chat_id: int, target_chat_ids: list[int]
+    ) -> tuple[ListenerRule | None, list[ChatRef]]:
         """Removes selected targets from one source listener and deletes the listener if empty."""
         rule = self._listeners.get(source_chat_id)
         if rule is None:
@@ -495,4 +514,6 @@ class BotConfigStore:
             delta = float(value)
         except (TypeError, ValueError):
             return 0.0
+        if not math.isfinite(delta):
+            raise ValueError("time_of_day_delta must be finite.")
         return max(0.0, delta)

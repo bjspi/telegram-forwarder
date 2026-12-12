@@ -6,10 +6,7 @@ from ..core.config_store import BotConfigStore
 from ..core.models import ChatRef, KeepAliveRule, ListenerRule
 from ..ui.formatting import format_chat_ref, format_keepalive_delta_text
 
-MAIN_MENU_TEXT = (
-    "🎛 **Telegram Forwarder — Control**\n\n"
-    "Pick a section to view or change the live configuration."
-)
+MAIN_MENU_TEXT = "🎛 **Telegram Forwarder — Control**\n\nPick a section to view or change the live configuration."
 
 # Prompts for the multi-step add flows.
 ADD_LISTENER_SOURCE_TEXT = (
@@ -28,16 +25,13 @@ ADD_TARGET_TEXT = (
     "Picking a group that already is a target lets you move it to another topic."
 )
 ADD_TARGET_TOPIC_HINT = (
-    "This group has topics. Pick the topic to copy into, or the whole group "
-    "(messages then land in General)."
+    "This group has topics. Pick the topic to copy into, or the whole group (messages then land in General)."
 )
 ADD_KEEPALIVE_CHAT_TEXT = (
-    "➕ **New keep-alive** — step 1 of 2\n\n"
-    "Pick the chat for the daily ping, or type its id / @username."
+    "➕ **New keep-alive** — step 1 of 2\n\nPick the chat for the daily ping, or type its id / @username."
 )
 ADD_KEEPALIVE_TIME_TEXT = (
-    "➕ **New keep-alive** — step 2 of 2\n\n"
-    "Send the time of day as **HH:MM:SS** (e.g. `08:00:00`)."
+    "➕ **New keep-alive** — step 2 of 2\n\nSend the time of day as **HH:MM:SS** (e.g. `08:00:00`)."
 )
 TYPE_CHAT_TEXT = (
     "✍️ Send me the chat **id** (e.g. `-1001234567890`) or a **@username**.\n"
@@ -115,9 +109,7 @@ def render_overview_text(store: BotConfigStore) -> str:
         for keepalive in keepalives:
             chat = format_chat_ref(ChatRef(keepalive.chat_id, keepalive.chat_name))
             delta = format_keepalive_delta_text(keepalive.time_of_day_delta)
-            lines.append(
-                f"{'✅' if keepalive.enabled else '▫️'} `{chat}` @ {keepalive.time_of_day}{delta}"
-            )
+            lines.append(f"{'✅' if keepalive.enabled else '▫️'} `{chat}` @ {keepalive.time_of_day}{delta}")
 
     return "\n".join(lines)
 
@@ -135,10 +127,7 @@ def render_keepalives_text(store: BotConfigStore) -> str:
     count = len(store.all_keepalives())
     if not count:
         return "⏰ **Keep-alives**\n\nNo keep-alives configured yet."
-    return (
-        f"⏰ **Keep-alives** ({count})\n\n"
-        "Tap one to toggle it, 🕒 to change its time, 🗑 to delete it."
-    )
+    return f"⏰ **Keep-alives** ({count})\n\nTap one to toggle it, 🕒 to change its time, 🗑 to delete it."
 
 
 def render_listener_detail_text(rule: ListenerRule, keepalive: KeepAliveRule | None) -> str:

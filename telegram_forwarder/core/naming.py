@@ -10,9 +10,7 @@ def get_chat_name_from_chat(chat: Any) -> str:
     return str(
         getattr(chat, "title", None)
         or " ".join(
-            part
-            for part in [getattr(chat, "first_name", None), getattr(chat, "last_name", None)]
-            if part
+            part for part in [getattr(chat, "first_name", None), getattr(chat, "last_name", None)] if part
         ).strip()
         or (f"@{chat.username}" if getattr(chat, "username", None) else "")
         or getattr(chat, "id", "")
@@ -23,11 +21,7 @@ def get_sender_display_name(message: Message) -> str:
     """Returns the best-effort display name for the original sender."""
     if getattr(message, "from_user", None) is not None:
         return str(
-            " ".join(
-                part
-                for part in [message.from_user.first_name, message.from_user.last_name]
-                if part
-            ).strip()
+            " ".join(part for part in [message.from_user.first_name, message.from_user.last_name] if part).strip()
             or (f"@{message.from_user.username}" if message.from_user.username else "")
             or message.from_user.id
         )

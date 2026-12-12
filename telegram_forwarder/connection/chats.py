@@ -118,10 +118,7 @@ async def _collect_recent_dialogs(client: Client, limit: int) -> list[Any]:
 async def get_recent_chats(client: Client, limit: int = 20) -> list[ChatRef]:
     """Returns the most recently active dialogs as chat references (id + display name)."""
     dialogs = await _collect_recent_dialogs(client, limit)
-    return [
-        ChatRef(chat_id=int(dialog.chat.id), chat_name=get_chat_name_from_chat(dialog.chat))
-        for dialog in dialogs
-    ]
+    return [ChatRef(chat_id=int(dialog.chat.id), chat_name=get_chat_name_from_chat(dialog.chat)) for dialog in dialogs]
 
 
 async def build_recent_chats_text(client: Client, limit: int = 20) -> str:

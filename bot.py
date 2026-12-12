@@ -20,6 +20,7 @@ def _write_critical_error_log() -> None:
     """Persists the current traceback to a crash file for post-mortem analysis."""
     try:
         from telegram_forwarder.settings import LOGS_DIR
+
         logs_dir = LOGS_DIR
     except Exception:
         # settings itself may be the crash cause (e.g. missing .env) —

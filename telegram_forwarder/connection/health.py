@@ -53,8 +53,7 @@ async def health_check_tick(client: Client, store: BotConfigStore) -> None:
     telegram_only_seconds = now - store.telegram_down_wan_up_since
     if telegram_only_seconds >= MAX_UNHEALTHY_DURATION_SECONDS:
         logging.critical(
-            "Internet up, but Telegram unreachable for %.0fs (limit %ss). "
-            "Exiting process for supervisor restart.",
+            "Internet up, but Telegram unreachable for %.0fs (limit %ss). Exiting process for supervisor restart.",
             telegram_only_seconds,
             MAX_UNHEALTHY_DURATION_SECONDS,
         )

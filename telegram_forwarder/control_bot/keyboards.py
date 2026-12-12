@@ -175,7 +175,12 @@ def listener_detail_keyboard(rule: ListenerRule, keepalive: KeepAliveRule | None
             _btn(_mark(rule.name_prefix, "Name prefix"), f"ls|{cid}|name_prefix|{0 if rule.name_prefix else 1}"),
             _btn(_mark(rule.store_edits, "Store edits"), f"ls|{cid}|store_edits|{0 if rule.store_edits else 1}"),
         ],
-        [_btn(_mark(rule.mark_target_unread, "Mark target unread"), f"ls|{cid}|mark_target_unread|{0 if rule.mark_target_unread else 1}")],
+        [
+            _btn(
+                _mark(rule.mark_target_unread, "Mark target unread"),
+                f"ls|{cid}|mark_target_unread|{0 if rule.mark_target_unread else 1}",
+            )
+        ],
     ]
     if keepalive is not None:
         rows.append([_btn(_mark(keepalive.enabled, f"Keep-alive @ {keepalive.time_of_day}"), f"k|{cid}|l")])

@@ -1,11 +1,12 @@
 from __future__ import annotations
+import asyncio
 import json
 import os
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 # Tests never use a local account or open a Telegram connection.
 os.environ.update(TG_ACCOUNT="test", TG_PHONE_NR="test", TG_API_ID="123", TG_API_HASH="test")
@@ -15,7 +16,7 @@ from pyrogram.errors import MessageIdInvalid  # noqa: E402
 from telegram_forwarder.connection.chats import resolve_target_ref  # noqa: E402
 from telegram_forwarder.core.config_store import BotConfigStore  # noqa: E402
 from telegram_forwarder.core.forward_index import ForwardIndex  # noqa: E402
-from telegram_forwarder.core.models import ChatRef, ListenerRule  # noqa: E402
+from telegram_forwarder.core.models import ChatRef, KeepAliveRule, ListenerRule  # noqa: E402
 from telegram_forwarder.handlers.listeners import register_forward_handlers  # noqa: E402
 from telegram_forwarder.services.forwarding import (  # noqa: E402
     copy_or_replace_message,
@@ -23,16 +24,27 @@ from telegram_forwarder.services.forwarding import (  # noqa: E402
     resend_message_with_fallback,
     send_media_from_path,
 )
+from telegram_forwarder.services.keepalive import send_keepalive_message  # noqa: E402
 
 
 def message(text="", photo=None):
-    return SimpleNamespace(id=1, chat=SimpleNamespace(id=10, has_protected_content=False),
-                           text=text, caption=None, photo=photo, copy=AsyncMock(return_value=SimpleNamespace(id=2)))
+    return SimpleNamespace(
+        id=1,
+        chat=SimpleNamespace(id=10, has_protected_content=False),
+        text=text,
+        caption=None,
+        photo=photo,
+        copy=AsyncMock(return_value=SimpleNamespace(id=2)),
+    )
 
 
 def client():
-    return SimpleNamespace(edit_message_text=AsyncMock(), edit_message_caption=AsyncMock(),
-                           delete_messages=AsyncMock(), send_message=AsyncMock(return_value=SimpleNamespace(id=3)))
+    return SimpleNamespace(
+        edit_message_text=AsyncMock(),
+        edit_message_caption=AsyncMock(),
+        delete_messages=AsyncMock(),
+        send_message=AsyncMock(return_value=SimpleNamespace(id=3)),
+    )
 
 
 class ForwardingTests(unittest.IsolatedAsyncioTestCase):
@@ -43,7 +55,9 @@ class ForwardingTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_long_history_keeps_latest_version_within_limit(self):
         self.index.set_record(10, 1, {20: 2}, edit_mode="text", last_body="a" * 2200, edit_history=["a" * 2200])
-        await edit_forwarded_message(self.client, message("b" * 2200), self.rule, self.index.get_record(10, 1), self.index)
+        await edit_forwarded_message(
+            self.client, message("b" * 2200), self.rule, self.index.get_record(10, 1), self.index
+        )
         text = self.client.edit_message_text.call_args.args[2]
         self.assertLessEqual(len(text.encode("utf-16-le")) // 2, 4096)
         self.assertIn("b" * 2200, text)
@@ -75,7 +89,9 @@ class ForwardingTests(unittest.IsolatedAsyncioTestCase):
         self.index.set_record(10, 1, {20: 2}, edit_mode="text", last_body="old")
         self.client.edit_message_text.side_effect = TimeoutError()
         with self.assertLogs(level="WARNING"):
-            await edit_forwarded_message(self.client, message("new"), self.rule, self.index.get_record(10, 1), self.index)
+            await edit_forwarded_message(
+                self.client, message("new"), self.rule, self.index.get_record(10, 1), self.index
+            )
         self.client.send_message.assert_not_awaited()
         self.client.delete_messages.assert_not_awaited()
 
@@ -90,7 +106,9 @@ class ForwardingTests(unittest.IsolatedAsyncioTestCase):
     async def test_failed_media_replacement_keeps_old_copy(self):
         self.index.set_record(10, 1, {20: 2}, media_signature="photo:old")
         with patch("telegram_forwarder.services.forwarding.copy_message_to_target", new=AsyncMock(return_value=None)):
-            await copy_or_replace_message(self.client, message(photo=SimpleNamespace(file_unique_id="new")), self.rule, self.index)
+            await copy_or_replace_message(
+                self.client, message(photo=SimpleNamespace(file_unique_id="new")), self.rule, self.index
+            )
         self.client.delete_messages.assert_not_awaited()
         self.assertEqual(self.index.get_record(10, 1).media_signature, "photo:old")
 
@@ -102,10 +120,14 @@ class ForwardingTests(unittest.IsolatedAsyncioTestCase):
                 def attach(fn):
                     registered[kind] = fn
                     return fn
+
                 return attach
+
             return decorator
 
-        app = SimpleNamespace(on_message=register("new"), on_edited_message=register("edit"), on_raw_update=register("raw"))
+        app = SimpleNamespace(
+            on_message=register("new"), on_edited_message=register("edit"), on_raw_update=register("raw")
+        )
         register_forward_handlers(app, SimpleNamespace(get_listener=lambda _: self.rule), self.index)
         return registered
 
@@ -119,14 +141,70 @@ class ForwardingTests(unittest.IsolatedAsyncioTestCase):
         await edited(self.client, photo)
         photo.copy.assert_awaited_once()
 
+    async def test_edit_waits_for_inflight_copy_of_same_message(self) -> None:
+        handlers = self.handlers()
+        started = asyncio.Event()
+        finish = asyncio.Event()
+
+        async def copy(**kwargs: object) -> SimpleNamespace:
+            started.set()
+            await finish.wait()
+            return SimpleNamespace(id=2)
+
+        original = message("before")
+        original.copy.side_effect = copy
+        async with asyncio.timeout(3), asyncio.TaskGroup() as group:
+            group.create_task(handlers["new"](self.client, original))
+            await started.wait()
+            edit = group.create_task(handlers["edit"](self.client, message("after")))
+            await asyncio.sleep(0)
+            self.assertFalse(edit.done())
+            finish.set()
+        self.client.edit_message_text.assert_awaited_once()
+        self.assertEqual(self.index.get_record(10, 1).last_body, "after")
+
+    async def test_exclusion_only_forgets_successful_active_deletions(self) -> None:
+        self.rule.target_chats.extend([ChatRef(30), ChatRef(40)])
+        self.rule.disabled_target_ids = [40]
+        self.index.set_record(10, 1, {20: 2, 30: 3, 40: 4}, edit_mode="text", last_body="old")
+        self.client.delete_messages.side_effect = [1, TimeoutError(), 1]
+        edit = self.handlers()["edit"]
+        with self.assertLogs(level="WARNING"):
+            await edit(self.client, message("/excluded"))
+        self.assertEqual(self.index.get_record(10, 1).target_message_ids, {30: 3, 40: 4})
+        await edit(self.client, message("/excluded"))
+        self.client.delete_messages.assert_awaited_with(30, 3)
+        self.assertEqual(self.index.get_record(10, 1).target_message_ids, {40: 4})
+
+    async def test_early_edit_replaces_original_before_filters_and_copy(self) -> None:
+        handlers = self.handlers()
+        original = message("before")
+        latest = message("latest")
+        await handlers["edit"](self.client, message("after"))
+        await handlers["edit"](self.client, latest)
+        latest.copy.assert_not_awaited()
+        await handlers["new"](self.client, original)
+        original.copy.assert_not_awaited()
+        latest.copy.assert_awaited_once()
+        self.assertEqual(self.index.get_record(10, 1).last_body, "latest")
+
+    async def test_early_exclusion_prevents_publishing_original(self) -> None:
+        handlers = self.handlers()
+        original = message("before")
+        await handlers["edit"](self.client, message("/excluded"))
+        await handlers["new"](self.client, original)
+        original.copy.assert_not_awaited()
+        self.assertIsNone(self.index.get_record(10, 1))
+
     async def test_unknown_edit_is_not_copied(self):
         unknown = message("old message")
         await self.handlers()["edit"](self.client, unknown)
         unknown.copy.assert_not_awaited()
 
     async def test_caption_history_respects_utf16_limit_with_emoji(self):
-        self.index.set_record(10, 1, {20: 2}, edit_mode="caption", last_body="old",
-                              edit_history=["old"], media_signature="photo:one")
+        self.index.set_record(
+            10, 1, {20: 2}, edit_mode="caption", last_body="old", edit_history=["old"], media_signature="photo:one"
+        )
         photo = message(photo=SimpleNamespace(file_unique_id="one"))
         photo.caption = "🎉" * 600
         await edit_forwarded_message(self.client, photo, self.rule, self.index.get_record(10, 1), self.index)
@@ -230,6 +308,28 @@ class TopicTargetTests(unittest.IsolatedAsyncioTestCase):
 
 
 class TopicConfigTests(unittest.TestCase):
+    def test_bad_keepalive_reload_preserves_running_rule_and_disk_edit(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            store = self.store(directory, [])
+            active = store.upsert_keepalive(10, "12:00:00")
+            invalid = json.dumps({"keepalives": [{"chat_id": 10, "time_of_day": "27:00:00"}]})
+            previous = store.path.stat().st_mtime
+            store.path.write_text(invalid, encoding="utf-8")
+            os.utime(store.path, (previous, previous + 2))
+            with self.assertRaises(ValueError):
+                store.reload_if_changed()
+            self.assertIs(store.get_keepalive(10), active)
+            self.assertEqual(store.path.read_text(encoding="utf-8"), invalid)
+
+    def test_failed_config_write_leaves_last_complete_file(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            store = self.store(directory, [])
+            before = store.path.read_bytes()
+            with patch.object(Path, "replace", side_effect=OSError("disk full")), self.assertRaises(OSError):
+                store.save()
+            self.assertEqual(store.path.read_bytes(), before)
+            self.assertEqual(list(store.path.parent.iterdir()), [store.path])
+
     def store(self, directory, listeners):
         path = Path(directory) / "bot_config.json"
         path.write_text(json.dumps({"settings": {}, "listeners": listeners, "keepalives": []}), encoding="utf-8")
@@ -239,10 +339,18 @@ class TopicConfigTests(unittest.TestCase):
 
     def test_topic_survives_reload_and_old_targets_default_to_no_topic(self):
         with tempfile.TemporaryDirectory() as directory:
-            store = self.store(directory, [{"source_chat_id": 10, "target_chats": [
-                {"chat_id": 20, "chat_name": "Old"},
-                {"chat_id": 30, "chat_name": "Forum", "topic_id": 10, "topic_name": "Preview"},
-            ]}])
+            store = self.store(
+                directory,
+                [
+                    {
+                        "source_chat_id": 10,
+                        "target_chats": [
+                            {"chat_id": 20, "chat_name": "Old"},
+                            {"chat_id": 30, "chat_name": "Forum", "topic_id": 10, "topic_name": "Preview"},
+                        ],
+                    }
+                ],
+            )
             reloaded = BotConfigStore(store.path)
             reloaded.load()
             targets = reloaded.get_listener(10).target_chats
@@ -259,7 +367,42 @@ class TopicConfigTests(unittest.TestCase):
             self.assertEqual(len(moved), 1)
 
 
+class KeepAliveTests(unittest.IsolatedAsyncioTestCase):
+    """Exercise queued jobs before and during a configuration change."""
+
+    async def test_stale_job_cannot_send_or_replace_the_new_job(self) -> None:
+        rule = KeepAliveRule(10, "12:00:00", "hello")
+        store = Mock(timezone="UTC", keepalive_last_sent_at={})
+        scheduler = Mock()
+        sender = client()
+        for current in (None, KeepAliveRule(10, "13:00:00", "new"), rule):
+            rule.enabled = current is not rule
+            store.get_keepalive.return_value = current
+            await send_keepalive_message(scheduler, store, sender, rule)
+        sender.send_message.assert_not_awaited()
+        scheduler.add_job.assert_not_called()
+
+    async def test_pending_replacement_survives_send_completion(self) -> None:
+        rule = KeepAliveRule(10, "12:00:00", "hello")
+        store = Mock(timezone="UTC", keepalive_last_sent_at={})
+        store.get_keepalive.return_value = rule
+        scheduler = Mock()
+        sender = client()
+        await send_keepalive_message(scheduler, store, sender, rule)
+        sender.send_message.assert_awaited_once_with(10, "hello")
+        scheduler.add_job.assert_not_called()
+
+
 class PersistenceTests(unittest.TestCase):
+    def test_replacing_a_record_moves_it_behind_older_entries(self) -> None:
+        index = ForwardIndex()
+        index.set_record(10, 1, {20: 1})
+        index.set_record(10, 2, {20: 2})
+        index.set_record(10, 1, {20: 3})
+        index.get_record(10, 2).stored_at = float("-inf")
+        self.assertIsNone(index.get_record(10, 2))
+        self.assertEqual(index.get_record(10, 1).target_message_ids, {20: 3})
+
     def test_mapping_survives_restart_and_memory_ttl(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "index.sqlite3"

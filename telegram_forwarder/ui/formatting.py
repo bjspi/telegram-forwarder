@@ -119,19 +119,27 @@ def get_status_text(store: BotConfigStore) -> str:
     """Returns a compact status summary for configured listeners and keep-alives."""
     listeners = store.all_listeners()
     keepalives = store.all_keepalives()
-    listener_text = "none" if not listeners else ", ".join(
-        f"{format_chat_ref(ChatRef(rule.source_chat_id, rule.source_chat_name))}"
-        f"{format_listener_enabled_text(rule.enabled)}->{format_listener_targets(rule)}"
-        f"{' [name_prefix]' if rule.name_prefix else ''}"
-        f"{' [mark_target_unread]' if rule.mark_target_unread else ''}"
-        f"{f' [view_once={rule.view_once}]' if rule.view_once != 'off' else ''}"
-        for rule in listeners
+    listener_text = (
+        "none"
+        if not listeners
+        else ", ".join(
+            f"{format_chat_ref(ChatRef(rule.source_chat_id, rule.source_chat_name))}"
+            f"{format_listener_enabled_text(rule.enabled)}->{format_listener_targets(rule)}"
+            f"{' [name_prefix]' if rule.name_prefix else ''}"
+            f"{' [mark_target_unread]' if rule.mark_target_unread else ''}"
+            f"{f' [view_once={rule.view_once}]' if rule.view_once != 'off' else ''}"
+            for rule in listeners
+        )
     )
-    keepalive_text = "none" if not keepalives else ", ".join(
-        f"{format_chat_ref(ChatRef(rule.chat_id, rule.chat_name))}@{rule.time_of_day}{format_keepalive_delta_text(rule.time_of_day_delta)}"
-        f"{format_keepalive_enabled_text(rule.enabled)}:"
-        f"{format_keepalive_message_text(rule.message_text)}"
-        for rule in keepalives
+    keepalive_text = (
+        "none"
+        if not keepalives
+        else ", ".join(
+            f"{format_chat_ref(ChatRef(rule.chat_id, rule.chat_name))}@{rule.time_of_day}{format_keepalive_delta_text(rule.time_of_day_delta)}"
+            f"{format_keepalive_enabled_text(rule.enabled)}:"
+            f"{format_keepalive_message_text(rule.message_text)}"
+            for rule in keepalives
+        )
     )
     return f"Listener: {listener_text} | KeepAlive: {keepalive_text}"
 

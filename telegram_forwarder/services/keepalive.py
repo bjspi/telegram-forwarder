@@ -18,24 +18,8 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from pyrogram import Client
 from pyrogram.errors import RPCError
 from ..core.config_store import BotConfigStore
-from ..core.models import KeepAliveRule
+from ..core.models import KeepAliveRule, parse_hms
 from ..settings import DEFAULT_KEEPALIVE_MESSAGE, KEEPALIVE_DUPLICATE_WINDOW_SECONDS
-
-
-def parse_hms(value: str) -> tuple[int, int, int]:
-    """Parses a time string in HH:MM:SS format."""
-    parts = value.strip().split(":")
-    if len(parts) != 3:
-        raise ValueError("Time format must be HH:MM:SS.")
-
-    hour, minute, second = (int(part) for part in parts)
-    if not 0 <= hour <= 23:
-        raise ValueError("Hour must be between 00 and 23.")
-    if not 0 <= minute <= 59:
-        raise ValueError("Minute must be between 00 and 59.")
-    if not 0 <= second <= 59:
-        raise ValueError("Second must be between 00 and 59.")
-    return hour, minute, second
 
 
 def render_keepalive_message_text(message_text: str, now: datetime) -> str:
@@ -74,6 +58,10 @@ def compute_next_keepalive_run_from_day(
         day_offset += 1
 
 
+def _job_id(chat_id: int) -> str:
+    return f"keepalive:{chat_id}"
+
+
 async def send_keepalive_message(
     scheduler: AsyncIOScheduler,
     store: BotConfigStore,
@@ -86,6 +74,9 @@ async def send_keepalive_message(
     sends inside the KEEPALIVE_DUPLICATE_WINDOW_SECONDS idempotency window.
     """
     try:
+        if not rule.enabled or store.get_keepalive(rule.chat_id) is not rule:
+            logging.info("Skipping stale keep-alive for chat %s.", rule.chat_id)
+            return
         now = datetime.now(ZoneInfo(store.timezone))
         last_sent_at = store.keepalive_last_sent_at.get(rule.chat_id)
         if last_sent_at is not None and (now - last_sent_at).total_seconds() < KEEPALIVE_DUPLICATE_WINDOW_SECONDS:
@@ -115,9 +106,11 @@ async def send_keepalive_message(
     except Exception:
         logging.exception("Error while sending the keep-alive message for chat %s.", rule.chat_id)
     finally:
-        next_rule = store.get_keepalive(rule.chat_id)
-        if next_rule is not None:
-            schedule_keepalive_job(scheduler, store, client, next_rule, minimum_day_offset=1)
+        # A reload or command may already have scheduled a replacement during the send.
+        current = store.get_keepalive(rule.chat_id)
+        if current is not None and current.enabled and scheduler.get_job(_job_id(rule.chat_id)) is None:
+            first_day = 1 if current is rule else 0
+            schedule_keepalive_job(scheduler, store, client, current, minimum_day_offset=first_day)
 
 
 def schedule_keepalive_job(
@@ -130,7 +123,7 @@ def schedule_keepalive_job(
     """Schedules the next one-shot keep-alive run for a rule."""
     if not rule.enabled:
         return
-    job_id = f"keepalive:{rule.chat_id}"
+    job_id = _job_id(rule.chat_id)
     scheduler.add_job(
         send_keepalive_message,
         "date",
@@ -150,7 +143,7 @@ def sync_keepalive_jobs(scheduler: AsyncIOScheduler, store: BotConfigStore, clie
     for rule in store.all_keepalives():
         if not rule.enabled:
             continue
-        job_id = f"keepalive:{rule.chat_id}"
+        job_id = _job_id(rule.chat_id)
         desired_job_ids.add(job_id)
         schedule_keepalive_job(scheduler, store, client, rule)
 

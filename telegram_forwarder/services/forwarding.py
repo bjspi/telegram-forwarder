@@ -140,7 +140,11 @@ async def resend_message_with_fallback(
         else:
             path = await message.download()
             copied_message = await send_media_from_path(
-                client, target, media_type or "document", str(path), caption,
+                client,
+                target,
+                media_type or "document",
+                str(path),
+                caption,
             )
         if copied_message is not None:
             logging.info(
@@ -234,18 +238,22 @@ async def copy_message_to_targets(
     return target_message_ids
 
 
-async def delete_forwarded_targets(client: Client, target_message_ids: dict[int, int]) -> None:
-    """Deletes a set of forwarded target messages."""
+async def delete_forwarded_targets(client: Client, target_message_ids: dict[int, int]) -> set[int]:
+    """Delete forwarded copies and return chats with no remaining copy."""
+    deleted: set[int] = set()
     for target_chat_id, target_message_id in target_message_ids.items():
         try:
-            await client.delete_messages(target_chat_id, target_message_id)
+            if not await client.delete_messages(target_chat_id, target_message_id):
+                logging.info("No copy left to delete in chat %s for message %s.", target_chat_id, target_message_id)
+            deleted.add(target_chat_id)
         except Exception:
-            logging.debug(
+            logging.warning(
                 "Target message %s in chat %s could not be deleted.",
                 target_message_id,
                 target_chat_id,
                 exc_info=True,
             )
+    return deleted
 
 
 async def copy_or_replace_message(
@@ -260,13 +268,14 @@ async def copy_or_replace_message(
     active_targets = rule.active_targets if rule.enabled else []
     effective_mark_unread = rule.mark_target_unread and not is_outgoing_message(message)
     replacements = await copy_message_to_targets(
-        client, message, active_targets, name_prefix=rule.name_prefix,
+        client,
+        message,
+        active_targets,
+        name_prefix=rule.name_prefix,
         mark_target_unread=effective_mark_unread,
     )
     # A failed replacement must leave both the archive and its mapping intact.
-    await delete_forwarded_targets(client, {
-        target: previous[target] for target in replacements if target in previous
-    })
+    await delete_forwarded_targets(client, {target: previous[target] for target in replacements if target in previous})
     target_message_ids = {**previous, **replacements}
     if not target_message_ids:
         return
@@ -274,11 +283,15 @@ async def copy_or_replace_message(
     content_type, body = get_editable_content(message)
     history = [build_rendered_body(message, body, rule.name_prefix)] if rule.store_edits and body else []
     forward_index.set_record(
-        message.chat.id, message.id, target_message_ids,
+        message.chat.id,
+        message.id,
+        target_message_ids,
         edit_history=history if complete or existing_record is None else existing_record.edit_history,
         edit_mode=content_type if complete or existing_record is None else existing_record.edit_mode,
         last_body=body if complete or existing_record is None else existing_record.last_body,
-        media_signature=get_media_signature(message) if complete or existing_record is None else existing_record.media_signature,
+        media_signature=get_media_signature(message)
+        if complete or existing_record is None
+        else existing_record.media_signature,
     )
 
 
@@ -346,7 +359,7 @@ async def edit_forwarded_message(
         history.pop(0)
     rendered_text = "\n".join(history)
     if len(rendered_text.encode("utf-16-le")) // 2 > limit:
-        rendered_text = rendered_text.encode("utf-16-le")[:(limit - 1) * 2].decode("utf-16-le", errors="ignore") + "…"
+        rendered_text = rendered_text.encode("utf-16-le")[: (limit - 1) * 2].decode("utf-16-le", errors="ignore") + "…"
         history = [rendered_text]
 
     target_message_ids = dict(record.target_message_ids)
@@ -368,7 +381,9 @@ async def edit_forwarded_message(
             logging.debug("Target message %s cannot be edited; trying replacement.", target_message_id, exc_info=True)
         except Exception:
             # A timeout is not evidence that the old message needs replacing.
-            logging.warning("Edit for message %s to %s failed; keeping archive.", message.id, target_chat_id, exc_info=True)
+            logging.warning(
+                "Edit for message %s to %s failed; keeping archive.", message.id, target_chat_id, exc_info=True
+            )
             complete = False
             continue
 
@@ -385,7 +400,9 @@ async def edit_forwarded_message(
             await mark_chat_unread_safely(client, target_chat_id)
 
     forward_index.set_record(
-        message.chat.id, message.id, target_message_ids,
+        message.chat.id,
+        message.id,
+        target_message_ids,
         edit_history=(history if rule.store_edits else []) if complete else record.edit_history,
         edit_mode=content_type if complete else record.edit_mode,
         last_body=body if complete else record.last_body,

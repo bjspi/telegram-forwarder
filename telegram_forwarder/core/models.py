@@ -80,6 +80,22 @@ class ListenerRule:
         return target_chat_id not in self.disabled_target_ids
 
 
+def parse_hms(value: str) -> tuple[int, int, int]:
+    """Parses a time string in HH:MM:SS format."""
+    parts = value.strip().split(":")
+    if len(parts) != 3:
+        raise ValueError("Time format must be HH:MM:SS.")
+
+    hour, minute, second = (int(part) for part in parts)
+    if not 0 <= hour <= 23:
+        raise ValueError("Hour must be between 00 and 23.")
+    if not 0 <= minute <= 59:
+        raise ValueError("Minute must be between 00 and 59.")
+    if not 0 <= second <= 59:
+        raise ValueError("Second must be between 00 and 59.")
+    return hour, minute, second
+
+
 @dataclass(slots=True)
 class KeepAliveRule:
     """Defines a daily keep-alive message for one chat."""

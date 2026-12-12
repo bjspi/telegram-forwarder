@@ -16,11 +16,11 @@ KIND_LISTENER: str = "listener"
 KIND_KEEPALIVE: str = "keepalive"
 
 # Steps
-STEP_SOURCE: str = "source"   # listener: choose the source chat
-STEP_TARGET: str = "target"   # listener: choose the target chat
-STEP_TOPIC: str = "topic"     # listener: choose a forum topic of the target chat
-STEP_CHAT: str = "chat"       # keep-alive: choose the chat
-STEP_TIME: str = "time"       # keep-alive: enter the HH:MM:SS time
+STEP_SOURCE: str = "source"  # listener: choose the source chat
+STEP_TARGET: str = "target"  # listener: choose the target chat
+STEP_TOPIC: str = "topic"  # listener: choose a forum topic of the target chat
+STEP_CHAT: str = "chat"  # keep-alive: choose the chat
+STEP_TIME: str = "time"  # keep-alive: enter the HH:MM:SS time
 
 
 @dataclass(slots=True)

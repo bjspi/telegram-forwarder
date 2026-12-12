@@ -165,6 +165,17 @@ Everything an operator tunes lives in `.env` — every variable is documented in
 
 Listener and keep-alive rules live in `bot_config.json`. It is normally managed through chat commands, but you can also edit it by hand — the file is **hot-reloaded** on change, missing fields are migrated transparently, and a corrupt edit simply keeps the previous in-memory state.
 
+The bot writes changes through a temporary file in the same directory. It validates
+the time zone, reload interval and keep-alive times before accepting a reload.
+Queued keep-alives check the current rule again before sending.
+
+Copies and edits of one source message run in order. Separate messages can still
+progress concurrently. If an edit arrives first, the bot holds it in memory for
+up to five seconds (at most 128 messages) and waits for the original.
+If an edit matches an exclusion, the bot keeps mappings for paused targets
+and failed deletions. A later excluded edit can retry
+those deletions for active targets.
+
 ```jsonc
 {
   "listeners": [

@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
+from collections import OrderedDict
 from dataclasses import asdict
 from pathlib import Path
 from ..settings import FORWARD_RECORD_TTL_SECONDS
@@ -14,7 +15,7 @@ class ForwardIndex:
     """Tracks copied target messages for edited-message updates."""
 
     def __init__(self, path: Path | None = None) -> None:
-        self._records: dict[tuple[int, int], ForwardRecord] = {}
+        self._records: OrderedDict[tuple[int, int], ForwardRecord] = OrderedDict()
         self._db: sqlite3.Connection | None = None
         if path is not None:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -25,19 +26,18 @@ class ForwardIndex:
             )
 
     def close(self) -> None:
+        """Close the optional persistent mapping store."""
         if self._db is not None:
             self._db.close()
 
     def _cleanup_expired(self) -> None:
-        """Removes forward records older than the configured TTL."""
-        now = time.monotonic()
-        expired_keys = [
-            key
-            for key, record in self._records.items()
-            if now - record.stored_at > FORWARD_RECORD_TTL_SECONDS
-        ]
-        for key in expired_keys:
-            self._records.pop(key, None)
+        """Evict the expired prefix in insertion order. Reads never refresh the TTL."""
+        cutoff = time.monotonic() - FORWARD_RECORD_TTL_SECONDS
+        while self._records:
+            oldest = next(iter(self._records.values()))
+            if oldest.stored_at >= cutoff:
+                break
+            self._records.popitem(last=False)
 
     def set_record(
         self,
@@ -67,7 +67,9 @@ class ForwardIndex:
                 "INSERT OR REPLACE INTO forwards VALUES (?,?,?)",
                 (source_chat_id, source_message_id, json.dumps(payload)),
             )
-        self._records[(source_chat_id, source_message_id)] = record
+        key = (source_chat_id, source_message_id)
+        self._records[key] = record
+        self._records.move_to_end(key)
 
     def get_record(self, source_chat_id: int, source_message_id: int) -> ForwardRecord | None:
         """Returns the forward record for one source message."""
@@ -76,7 +78,8 @@ class ForwardIndex:
         record = self._records.get(key)
         if record is None and self._db is not None:
             row = self._db.execute(
-                "SELECT payload FROM forwards WHERE source_chat=? AND source_message=?", key,
+                "SELECT payload FROM forwards WHERE source_chat=? AND source_message=?",
+                key,
             ).fetchone()
             if row is not None:
                 data = json.loads(row[0])
@@ -84,6 +87,24 @@ class ForwardIndex:
                 record = ForwardRecord(**data)
                 self._records[key] = record
         return record
+
+    def forget_targets(self, record: ForwardRecord, deleted: set[int]) -> None:
+        """Drop deleted target mappings and remove the record when none remain."""
+        if not deleted:
+            return
+        remaining = {chat: mid for chat, mid in record.target_message_ids.items() if chat not in deleted}
+        if not remaining:
+            self.remove_record(record.source_chat_id, record.source_message_id)
+            return
+        self.set_record(
+            record.source_chat_id,
+            record.source_message_id,
+            remaining,
+            edit_history=record.edit_history,
+            edit_mode=record.edit_mode,
+            last_body=record.last_body,
+            media_signature=record.media_signature,
+        )
 
     def remove_record(self, source_chat_id: int, source_message_id: int) -> ForwardRecord | None:
         """Removes and returns the forward record for one source message."""

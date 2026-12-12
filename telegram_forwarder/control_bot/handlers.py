@@ -22,8 +22,8 @@ from pyrogram.errors import MessageNotModified
 from pyrogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 from ..connection.chats import get_forum_topic_targets, get_recent_chats, resolve_chat_ref, resolve_target_ref
 from ..core.config_store import BotConfigStore
-from ..core.models import ChatRef
-from ..services.keepalive import parse_hms, sync_keepalive_jobs
+from ..core.models import ChatRef, parse_hms
+from ..services.keepalive import sync_keepalive_jobs
 from ..settings import CONTROL_BOT_OWNER_ID
 from .keyboards import (
     TOPIC_PICK_WHOLE_CHAT,
@@ -379,9 +379,7 @@ def register_control_handlers(
                 return
             except Exception:
                 logging.warning("Control bot: could not resolve %r.", text, exc_info=True)
-                await message.reply_text(
-                    "⚠️ Couldn't find that chat. Send a valid id or @username, or /menu to cancel."
-                )
+                await message.reply_text("⚠️ Couldn't find that chat. Send a valid id or @username, or /menu to cancel.")
                 return
 
             action.awaiting_text = False

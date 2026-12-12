@@ -101,10 +101,7 @@ async def main() -> None:
         else:
             logging.info("Chat commands enabled in all chats.")
     else:
-        logging.info(
-            "Chat commands disabled (ENABLE_CHAT_COMMANDS=false). "
-            "Configuration only via bot_config.json."
-        )
+        logging.info("Chat commands disabled (ENABLE_CHAT_COMMANDS=false). Configuration only via bot_config.json.")
     forward_index = ForwardIndex(SESSION_DIR / "forward_index.sqlite3")
     register_forward_handlers(app, store, forward_index)
 

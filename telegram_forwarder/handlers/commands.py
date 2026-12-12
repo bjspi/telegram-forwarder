@@ -16,10 +16,10 @@ from pyrogram import Client, filters
 from pyrogram.types import Message
 from ..connection.chats import build_recent_chats_text, resolve_chat_ref, resolve_target_chats
 from ..core.config_store import BotConfigStore
-from ..core.models import TOPIC_SEPARATOR, ChatRef
+from ..core.models import TOPIC_SEPARATOR, ChatRef, parse_hms
 from ..core.naming import get_chat_name_from_chat
 from ..core.rules import VIEW_ONCE_MODES
-from ..services.keepalive import parse_hms, sync_keepalive_jobs
+from ..services.keepalive import sync_keepalive_jobs
 from ..settings import CONFIG_ALL_DELETE_DELAY_SECONDS, LIST_CHATS_DELETE_DELAY_SECONDS
 from ..ui.formatting import (
     build_config_text_for_rules,
@@ -33,7 +33,9 @@ from ..ui.replies import send_and_delete_message
 from .filters import CMD_BASE
 
 
-async def resolve_copy_command_args(client: Client, message: Message) -> tuple[ChatRef, list[ChatRef], bool | None, str | None]:
+async def resolve_copy_command_args(
+    client: Client, message: Message
+) -> tuple[ChatRef, list[ChatRef], bool | None, str | None]:
     """Resolves /copy arguments to either current-chat mode or explicit source-target mode."""
     command_args: list[str] = list(message.command[1:])
     if not command_args:
@@ -178,9 +180,7 @@ def register_command_handlers(app: Client, store: BotConfigStore, scheduler: Asy
                     f"`{format_chat_ref(ChatRef(rule.source_chat_id, rule.source_chat_name))}` -> `{format_chat_refs(added_target_chats)}` added.\n"
                 )
             else:
-                result_text = (
-                    "No change: all given source->target rules already existed.\n"
-                )
+                result_text = "No change: all given source->target rules already existed.\n"
 
             await send_and_delete_message(
                 message,
@@ -276,7 +276,9 @@ def register_command_handlers(app: Client, store: BotConfigStore, scheduler: Asy
     async def keepalive_command(_: Client, message: Message) -> None:
         """Creates, updates or disables a chat-specific keep-alive."""
         try:
-            raw_value = message.command[1].strip().lower() if len(message.command) >= 2 else store.default_keepalive_time
+            raw_value = (
+                message.command[1].strip().lower() if len(message.command) >= 2 else store.default_keepalive_time
+            )
             if raw_value == "pause":
                 rule = store.toggle_keepalive_enabled(message.chat.id)
                 sync_keepalive_jobs(scheduler, store, app)
@@ -308,9 +310,10 @@ def register_command_handlers(app: Client, store: BotConfigStore, scheduler: Asy
             parse_hms(raw_value)
             rule = store.upsert_keepalive(message.chat.id, raw_value)
             sync_keepalive_jobs(scheduler, store, app)
+            state = "active" if rule.enabled else "paused"
             await send_and_delete_message(
                 message,
-                f"Keep-alive active for `{rule.chat_id}` at `{rule.time_of_day}`.",
+                f"Keep-alive {state} for `{rule.chat_id}` at `{rule.time_of_day}`.",
                 store.delete_delay_seconds,
             )
         except Exception as exc:
